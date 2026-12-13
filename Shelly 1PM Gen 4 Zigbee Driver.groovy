@@ -269,15 +269,16 @@ def parse(String description) {
     def descMap = zigbee.parseDescriptionAsMap(description)
     logDebug "Description map: ${descMap}"
     
-    if (descMap.cluster == "0006" && descMap.attrId == "0000") {
-        // Processando estado on/off
-        processSwitchState(descMap)
-    } else if (descMap.cluster == "0B04") {
-        // Processando medições elétricas
-        processElectricalMeasurement(descMap)
-    } else if (descMap.cluster == "0702") {
-        // Processando medições de energia
-        processEnergyMeasurement(descMap)
+    if (descMap.cluster in ["0006", "0B04", "0702"]) {
+        ([descMap] + (descMap.additionalAttrs ?: [])).each { Map attribute ->
+            if (descMap.cluster == "0006" && attribute.attrId == "0000") {
+                processSwitchState(attribute)
+            } else if (descMap.cluster == "0B04") {
+                processElectricalMeasurement(attribute)
+            } else if (descMap.cluster == "0702") {
+                processEnergyMeasurement(attribute)
+            }
+        }
     } else if ((descMap.cluster in ["FC01", "fc01"]) || (descMap.clusterId in ["FC01", "fc01"]) || (descMap.clusterInt == CLUSTER_RPC)) {
         processRpcCluster(descMap)
     } else if ((descMap.cluster in ["FC02", "fc02"]) || (descMap.clusterId in ["FC02", "fc02"]) || (descMap.clusterInt == 0xFC02)) {
@@ -293,7 +294,7 @@ def parse(String description) {
  * @param descMap Map containing the attribute data
  */
 private void processSwitchState(Map descMap) {
-    if (descMap.value == null) return
+    if (!(descMap.value in ["00", "01"])) return
     
     def value = descMap.value == "01" ? "on" : "off"
     logInfo "Switch state: ${value}"
@@ -307,11 +308,16 @@ private void processSwitchState(Map descMap) {
  * @param descMap Map containing the attribute data
  */
 private void processElectricalMeasurement(Map descMap) {
-    if (descMap.value == null) return
+    if (!(descMap.value ==~ /[0-9A-Fa-f]{1,4}/)) return
     
     String attrId = descMap.attrId
     Integer rawValue = Integer.parseInt(descMap.value, 16)
-    if (rawValue == null) return // Ignores null values
+    if (attrId == "050B") {
+        if (rawValue == 0x8000) return // Invalid int16 measurement
+        if (rawValue > 0x7FFF) rawValue -= 0x10000
+    } else if (rawValue == 0xFFFF) {
+        return // Invalid uint16 measurement
+    }
     
     switch (attrId) {
         case "050B": // Active power
@@ -361,11 +367,11 @@ private void processElectricalMeasurement(Map descMap) {
  * @param descMap Map containing the attribute data
  */
 private void processEnergyMeasurement(Map descMap) {
-    if (descMap.value == null) return
+    if (!(descMap.value ==~ /[0-9A-Fa-f]{1,12}/)) return
     
     String attrId = descMap.attrId
     Long rawValue = Long.parseLong(descMap.value, 16)
-    if (rawValue == null) return // Ignores null values
+    if (rawValue == 0xFFFFFFFFFFFFL) return // Invalid uint48 measurement
     
     switch (attrId) {
         case "0000": // Energy delivered (consumed)
